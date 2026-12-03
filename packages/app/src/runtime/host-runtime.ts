@@ -752,6 +752,7 @@ export class HostRuntimeController {
   private activeRttSamples: Array<{ at: number; rttMs: number }> = [];
   private clientIdPromise: Promise<string> | null = null;
   private clientIdHash: string | null = null;
+  private hostUpdateVersion = 0;
   private switchRequestVersion = 0;
   private probeRequestVersion = 0;
   private probeCycleInFlight: Promise<void> | null = null;
@@ -828,6 +829,7 @@ export class HostRuntimeController {
   }
 
   async stop(): Promise<void> {
+    this.hostUpdateVersion += 1;
     this.switchRequestVersion += 1;
     this.probeRequestVersion += 1;
     this.started = false;
@@ -859,15 +861,12 @@ export class HostRuntimeController {
   }
 
   updateHost(host: HostProfile): Promise<void> {
-    const previous = this.hostUpdateInFlight ?? Promise.resolve();
-    const run = previous
-      .catch(() => undefined)
-      .then(() => this.performUpdateHost(host))
-      .finally(() => {
-        if (this.hostUpdateInFlight === run) {
-          this.hostUpdateInFlight = null;
-        }
-      });
+    const updateVersion = ++this.hostUpdateVersion;
+    const run = this.performUpdateHost(host, updateVersion).finally(() => {
+      if (this.hostUpdateInFlight === run) {
+        this.hostUpdateInFlight = null;
+      }
+    });
     this.hostUpdateInFlight = run;
     return run;
   }
@@ -878,21 +877,28 @@ export class HostRuntimeController {
     }
   }
 
-  private async performUpdateHost(host: HostProfile): Promise<void> {
+  private async performUpdateHost(host: HostProfile, updateVersion: number): Promise<void> {
     const passwordChanged = this.host.password !== host.password;
     const connectionsChanged = !equal(this.host.connections, host.connections);
     if (passwordChanged || connectionsChanged) {
       this.probeRequestVersion += 1;
+      this.probeCycleInFlight = null;
       this.refusedConnectionIds.clear();
       this.updateSnapshot({ helloRejection: null });
       this.resetInactiveOnlineProbeBackoff();
+      this.connectionLastProbedAt.clear();
     }
     const activeConnectionId = this.snapshot.activeConnectionId;
     const previousActiveConnection = findConnectionById(this.host, activeConnectionId);
     this.host = host;
     this.trackConnectionFirstSeen();
     const nextActiveConnection = findConnectionById(this.host, activeConnectionId);
-    if (
+    if (activeConnectionId && previousActiveConnection && !nextActiveConnection) {
+      this.switchRequestVersion += 1;
+      await this.disposePreviousActiveClient();
+      if (!this.isCurrentHostUpdate(updateVersion)) return;
+      this.updateSnapshot({ client: null });
+    } else if (
       activeConnectionId &&
       previousActiveConnection &&
       nextActiveConnection &&
@@ -905,9 +911,9 @@ export class HostRuntimeController {
     ) {
       this.connectionLastProbedAt.delete(activeConnectionId);
       await this.switchToConnection({ connectionId: activeConnectionId });
+      if (!this.isCurrentHostUpdate(updateVersion)) return;
     }
-    if (passwordChanged || connectionsChanged) this.connectionLastProbedAt.clear();
-    if (passwordChanged) await this.probeCycleInFlight;
+    if (!this.isCurrentHostUpdate(updateVersion)) return;
     await this.runProbeCycleNow();
   }
 
@@ -1519,6 +1525,10 @@ export class HostRuntimeController {
         this.connectionFirstSeenAt.set(connection.id, now);
       }
     }
+  }
+
+  private isCurrentHostUpdate(version: number): boolean {
+    return version === this.hostUpdateVersion;
   }
 
   private isCurrentSwitchRequest(version: number): boolean {
