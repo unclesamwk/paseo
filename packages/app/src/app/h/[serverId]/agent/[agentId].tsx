@@ -5,7 +5,6 @@ import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-bo
 import { useFetchQuery } from "@/data/query";
 import { resolveAgentRoute, type AgentRouteLookup } from "@/navigation/agent-route-resolution";
 import { AgentRouteResolutionView } from "@/navigation/agent-route-resolution-view";
-import { useHostRefusalAction } from "@/hosts/host-refusal-alert";
 import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
 import { useHasHydratedWorkspaces } from "@/stores/session-store-hooks";
 import { useDirectoryDemand } from "@/hooks/use-directory-demand";
@@ -122,7 +121,6 @@ function HostAgentReadyRouteContent() {
     router.replace(resolution.kind === "invalid" ? ("/" as Href) : buildHostRootRoute(serverId));
   }, [agentId, resolution, router, serverId]);
 
-  const handleRefusalAction = useHostRefusalAction(serverId);
   const handleRetry = useCallback(() => {
     if (resolution.kind === "lookupError") {
       void lookupQuery.refetch();
@@ -150,12 +148,12 @@ function HostAgentReadyRouteContent() {
     // reconnects, then resolve the workspace from the authoritative agent record.
     return (
       <AgentRouteResolutionView
+        serverId={serverId}
         resolution={resolution}
         hostName={hostName}
         lastHostError={runtimeSnapshot?.lastError ?? null}
         helloRejection={runtimeSnapshot?.helloRejection ?? null}
         onRetry={handleRetry}
-        onRefusalAction={handleRefusalAction}
         onManageHost={handleManageHost}
         onBack={handleBack}
       />

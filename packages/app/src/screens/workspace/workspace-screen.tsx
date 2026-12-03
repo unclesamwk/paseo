@@ -172,7 +172,6 @@ import {
   renderWorkspaceRouteGate,
   WorkspaceLoading,
 } from "@/screens/workspace/workspace-route-state-views";
-import { useHostRefusalAction } from "@/hosts/host-refusal-alert";
 import { HostRefusalHeaderButton } from "@/hosts/host-refusal-sheet";
 import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
 import { useWorkspaceRecovery } from "@/workspace-recovery/use-workspace-recovery";
@@ -2890,12 +2889,11 @@ function WorkspaceScreenContent({
 
   const containerStyle = [styles.container, styles.containerWorkspaceBackground];
 
-  const handleHostRefusalAction = useHostRefusalAction(normalizedServerId);
   const workspaceScreenGate = renderWorkspaceRouteGate({
+    serverId: normalizedServerId,
     state: displayedWorkspaceRouteState,
     actions: {
       onRetryHost: handleRetryHost,
-      onRefusalAction: handleHostRefusalAction,
       onManageHost: handleManageHost,
       onDismissMissingWorkspace: handleDismissMissingWorkspace,
       onRecoverWorkspace: workspaceRecovery.restore,

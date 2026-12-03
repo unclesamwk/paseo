@@ -1,4 +1,3 @@
-import { useCallback } from "react";
 import { Text, View } from "react-native";
 import { ArrowLeftToLine, RotateCw, Settings } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
@@ -7,13 +6,7 @@ import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { LoadingState } from "@/components/ui/loading-state";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { getIsElectron, isWeb } from "@/constants/platform";
-import {
-  getHostRefusalActionLabel,
-  resolveHostRefusal,
-  type HostRefusalAction,
-} from "@/hosts/host-refusal";
-import { HostRefusalBody } from "@/hosts/host-refusal-alert";
+import { HostRefusalEmptyState } from "@/hosts/host-refusal-alert";
 import { formatConnectionStatus } from "@/utils/daemons";
 import { useNativeSplashHold } from "@/native-splash";
 import type {
@@ -29,7 +22,6 @@ const foregroundMutedColorMapping = (theme: Theme) => ({
 
 interface WorkspaceRouteStateActions {
   onRetryHost: () => void;
-  onRefusalAction?: (action: HostRefusalAction) => void;
   onManageHost: () => void;
   onDismissMissingWorkspace: () => void;
   onRecoverWorkspace: () => void;
@@ -37,6 +29,7 @@ interface WorkspaceRouteStateActions {
 }
 
 export function renderWorkspaceRouteGate(input: {
+  serverId: string;
   state: WorkspaceRouteState;
   actions: WorkspaceRouteStateActions;
 }): React.ReactNode {
@@ -69,9 +62,9 @@ export function renderWorkspaceRouteGate(input: {
     case "unreachable":
       return (
         <WorkspaceUnreachable
+          serverId={input.serverId}
           state={input.state}
           onRetry={input.actions.onRetryHost}
-          onRefusalAction={input.actions.onRefusalAction}
           onManageHost={input.actions.onManageHost}
         />
       );
@@ -221,26 +214,27 @@ function WorkspaceRecoveryInspectionFailed({
 }
 
 function WorkspaceUnreachable({
+  serverId,
   state,
   onRetry,
-  onRefusalAction,
   onManageHost,
 }: {
+  serverId: string;
   state: Extract<WorkspaceRouteState, { kind: "unreachable" }>;
   onRetry: () => void;
-  onRefusalAction?: (action: HostRefusalAction) => void;
   onManageHost: () => void;
 }) {
   const { t } = useTranslation();
 
   if (state.helloRejection) {
     return (
-      <WorkspaceUnreachableRefusal
+      <HostRefusalEmptyState
+        serverId={serverId}
         hostName={state.hostName}
         rejection={state.helloRejection}
-        onRetry={onRetry}
-        onRefusalAction={onRefusalAction}
         onManageHost={onManageHost}
+        testID="workspace-unreachable-refusal"
+        testIDPrefix="workspace-refusal"
       />
     );
   }
@@ -271,73 +265,6 @@ function WorkspaceUnreachable({
         <Button variant="default" leftIcon={RotateCw} onPress={onRetry}>
           {t("common.actions.retry")}
         </Button>
-        <Button variant="outline" leftIcon={Settings} onPress={onManageHost}>
-          {t("workspace.route.manageHost")}
-        </Button>
-      </View>
-    </View>
-  );
-}
-
-function WorkspaceUnreachableRefusal({
-  hostName,
-  rejection,
-  onRetry,
-  onRefusalAction,
-  onManageHost,
-}: {
-  hostName: string;
-  rejection: NonNullable<Extract<WorkspaceRouteState, { kind: "unreachable" }>["helloRejection"]>;
-  onRetry: () => void;
-  onRefusalAction?: (action: HostRefusalAction) => void;
-  onManageHost: () => void;
-}) {
-  const { t } = useTranslation();
-  const presentation = resolveHostRefusal({
-    rejection,
-    hostName,
-    t,
-    canUpdateApp: getIsElectron(),
-    canScanQr: !isWeb,
-  });
-
-  const handlePrimary = useCallback(() => {
-    if (onRefusalAction) {
-      onRefusalAction(presentation.primaryAction);
-    } else if (presentation.primaryAction.kind === "retry") {
-      onRetry();
-    }
-  }, [onRefusalAction, onRetry, presentation.primaryAction]);
-
-  const handleSecondary = useCallback(() => {
-    const secondary = presentation.secondaryAction;
-    if (!secondary) return;
-    if (onRefusalAction) {
-      onRefusalAction(secondary);
-    } else if (secondary.kind === "retry") {
-      onRetry();
-    }
-  }, [onRefusalAction, onRetry, presentation.secondaryAction]);
-
-  return (
-    <View style={styles.emptyState} testID="workspace-unreachable-refusal">
-      <View style={styles.textStack}>
-        <Text style={styles.title}>{presentation.title}</Text>
-        <HostRefusalBody presentation={presentation} centered testIDPrefix="workspace-refusal" />
-      </View>
-      <View style={styles.actions}>
-        <Button variant="default" onPress={handlePrimary} testID="workspace-refusal-primary-action">
-          {getHostRefusalActionLabel(presentation.primaryAction, t)}
-        </Button>
-        {presentation.secondaryAction ? (
-          <Button
-            variant="outline"
-            onPress={handleSecondary}
-            testID="workspace-refusal-secondary-action"
-          >
-            {getHostRefusalActionLabel(presentation.secondaryAction, t)}
-          </Button>
-        ) : null}
         <Button variant="outline" leftIcon={Settings} onPress={onManageHost}>
           {t("workspace.route.manageHost")}
         </Button>
