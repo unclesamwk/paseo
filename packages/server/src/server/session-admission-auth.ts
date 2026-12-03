@@ -15,18 +15,28 @@ export async function resolveSessionAdmission(input: {
 }): Promise<AdmissionResolution> {
   const { credential, passwordHash, localCredential } = input;
   if (!passwordHash) {
-    return { admission: { principalId: "owner", permissions: OWNER_PERMISSIONS } };
+    return {
+      admission: { principalId: "owner", permissions: OWNER_PERMISSIONS, authMethod: "open" },
+    };
   }
   if (!credential) {
     return { rejection: "password_required" };
   }
   if (credential.kind === "localCredential") {
     if (localCredential && matchesLocalCredential(localCredential, credential.token)) {
-      return { admission: { principalId: "owner", permissions: OWNER_PERMISSIONS } };
+      return {
+        admission: {
+          principalId: "owner",
+          permissions: OWNER_PERMISSIONS,
+          authMethod: "local_credential",
+        },
+      };
     }
     return { rejection: "incorrect_password" };
   }
   return (await compare(credential.password, passwordHash))
-    ? { admission: { principalId: "owner", permissions: OWNER_PERMISSIONS } }
+    ? {
+        admission: { principalId: "owner", permissions: OWNER_PERMISSIONS, authMethod: "password" },
+      }
     : { rejection: "incorrect_password" };
 }
