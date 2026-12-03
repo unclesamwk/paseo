@@ -5920,8 +5920,23 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     expect(resetHosts).toEqual(["srv_rotated", "srv_rotated"]);
   });
 
-  it("uses persisted clientId and resolved app client identity on routed probes", async () => {
-    const origin = new FakeDaemonClient() as unknown as DaemonClient;
+  it("uses persisted clientId and resolved app client identity on routed probes with an isolated route scope", async () => {
+    const cancelledScopes: string[] = [];
+    const openedScopes: string[] = [];
+    const origin = {
+      subscribeRawMessages: () => () => undefined,
+      subscribeHostFrames: () => () => undefined,
+      subscribeConnectionStatus: () => () => undefined,
+      openHostRoute: (_serverId: string, scopeId: string) => {
+        openedScopes.push(scopeId);
+        return new Promise<never>(() => undefined);
+      },
+      cancelHostRoute: (scopeId: string) => {
+        cancelledScopes.push(scopeId);
+      },
+      closeHostRoute: () => undefined,
+    } as unknown as DaemonClient;
+
     const config = await buildRoutedProbeClientConfig({
       origin,
       serverId: "srv_routed_target",
@@ -5947,5 +5962,11 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
       osName: "Linux",
       osVersion: "Ubuntu 24.04",
     });
+
+    const transport = config.transportFactory!({ url: "ws://routed-host/ws" });
+    transport.close();
+    expect(openedScopes).toHaveLength(1);
+    expect(openedScopes[0]).not.toBe("cid_persisted_device");
+    expect(cancelledScopes).toEqual([openedScopes[0]]);
   });
 });
