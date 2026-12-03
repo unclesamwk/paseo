@@ -1874,6 +1874,7 @@ export class HostRuntimeController {
 const REGISTRY_STORAGE_KEY = "@paseo:daemon-registry";
 const LOCALHOST_FALLBACK_ENDPOINT = "localhost:6767";
 const DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS = 2500;
+const DEFAULT_PASSWORD_SUBMIT_TIMEOUT_MS = 10_000;
 const E2E_STORAGE_KEY = "@paseo:e2e";
 const INITIAL_DAEMON_CONNECTION_HINT_GLOBAL_KEY = "__PASEO_INITIAL_DAEMON_CONNECTION__";
 
@@ -1935,6 +1936,22 @@ function isPlaceholderServerId(serverId: string): boolean {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitWithTimeout(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      promise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 function rekeyMap<V>(map: Map<string, V>, oldKey: string, newKey: string): void {
@@ -2551,6 +2568,7 @@ export class HostRuntimeStore {
   async submitHostPassword(
     serverId: string,
     password: string,
+    options?: { timeoutMs?: number },
   ): Promise<HostPasswordSubmissionResult> {
     const existingHost = this.hosts.find((host) => host.serverId === serverId);
     if (!existingHost) {
@@ -2562,11 +2580,12 @@ export class HostRuntimeStore {
     if (!controller) {
       return { status: "failed", message: "Host not found" };
     }
-    if (previousPassword === password) {
-      await controller.runProbeCycleNow({ clearRefusals: true });
-    } else {
-      await controller.waitForHostUpdate();
-    }
+    const timeoutMs = options?.timeoutMs ?? DEFAULT_PASSWORD_SUBMIT_TIMEOUT_MS;
+    const attempt =
+      previousPassword === password
+        ? controller.runProbeCycleNow({ clearRefusals: true })
+        : controller.waitForHostUpdate();
+    await waitWithTimeout(attempt, timeoutMs);
     const snapshot = controller.getSnapshot();
     if (snapshot.connectionStatus === "online") {
       return { status: "online" };

@@ -15,6 +15,7 @@ import {
   SheetHeaderSubtitle,
   type SheetHeader,
 } from "@/components/adaptive-modal-sheet";
+import { Alert as InlineAlert } from "@/components/ui/alert";
 import { HeaderToggleButton } from "@/components/headers/header-toggle-button";
 import { Button } from "@/components/ui/button";
 import {
@@ -35,11 +36,13 @@ import {
 } from "@/hosts/host-refusal";
 import { useHostRefusalAction } from "@/hosts/host-refusal-alert";
 import {
+  clearHostRefusalFailed,
   clearManualHostRefusalOpen,
   dismissHostRefusalSheet,
   getActiveRefusalHostServerId,
   openHostRefusalSheet,
   resolveHostRefusalSheetTarget,
+  setHostRefusalFailed,
   setHostRefusalSubmitting,
   useHostRefusalSheetStore,
 } from "@/hosts/host-refusal-sheet-state";
@@ -61,6 +64,18 @@ const ThemedAlertTriangle = withUnistyles(AlertTriangle, (theme) => ({
   color: theme.colors.destructive,
 }));
 
+function toRefusalSnapshotSummary(snapshot: ReturnType<typeof useHostRuntimeSnapshot>): {
+  rejection: DaemonHelloRejection | null;
+  episode: number;
+  isOnline: boolean;
+} {
+  return {
+    rejection: snapshot?.helloRejection ?? null,
+    episode: snapshot?.helloRejectionEpisode ?? 0,
+    isOnline: snapshot?.connectionStatus === "online",
+  };
+}
+
 /**
  * Mount once at the app root. Auto-pops for the active host when refused, stays quiet for
  * background hosts, and reopens on explicit user action.
@@ -69,6 +84,7 @@ export function HostRefusalSheetHost() {
   const activeScopes = useHostRefusalSheetStore((state) => state.activeScopes);
   const manualOpen = useHostRefusalSheetStore((state) => state.manualOpen);
   const submittingServerId = useHostRefusalSheetStore((state) => state.submittingServerId);
+  const failedAction = useHostRefusalSheetStore((state) => state.failedAction);
   const dismissedEpisodes = useHostRefusalSheetStore((state) => state.dismissedEpisodes);
   const { pending: pendingConfirmation } = useHostConfirmation();
 
@@ -76,23 +92,17 @@ export function HostRefusalSheetHost() {
   const activeSnapshot = useHostRuntimeSnapshot(activeServerId ?? "");
   const manualSnapshot = useHostRuntimeSnapshot(manualOpen?.serverId ?? "");
   const submittingSnapshot = useHostRuntimeSnapshot(submittingServerId ?? "");
+  const failedSnapshot = useHostRuntimeSnapshot(failedAction?.serverId ?? "");
 
   const target = resolveHostRefusalSheetTarget({
     activeServerId,
-    activeSnapshot: {
-      rejection: activeSnapshot?.helloRejection ?? null,
-      episode: activeSnapshot?.helloRejectionEpisode ?? 0,
-    },
+    activeSnapshot: toRefusalSnapshotSummary(activeSnapshot),
     manualOpen,
-    manualSnapshot: {
-      rejection: manualSnapshot?.helloRejection ?? null,
-      episode: manualSnapshot?.helloRejectionEpisode ?? 0,
-    },
+    manualSnapshot: toRefusalSnapshotSummary(manualSnapshot),
     submittingServerId,
-    submittingSnapshot: {
-      rejection: submittingSnapshot?.helloRejection ?? null,
-      episode: submittingSnapshot?.helloRejectionEpisode ?? 0,
-    },
+    submittingSnapshot: toRefusalSnapshotSummary(submittingSnapshot),
+    failedAction,
+    failedSnapshot: toRefusalSnapshotSummary(failedSnapshot),
     dismissedEpisodes,
     hasPendingConfirmation: pendingConfirmation !== null,
   });
@@ -105,6 +115,7 @@ export function HostRefusalSheetHost() {
       serverId={target.serverId}
       rejection={target.rejection}
       episode={target.episode}
+      actionErrorMessage={target.actionErrorMessage}
     />
   );
 }
@@ -152,9 +163,15 @@ interface HostRefusalSheetProps {
   serverId: string;
   rejection: DaemonHelloRejection | null;
   episode: number;
+  actionErrorMessage: string | null;
 }
 
-function HostRefusalSheet({ serverId, rejection, episode }: HostRefusalSheetProps) {
+function HostRefusalSheet({
+  serverId,
+  rejection,
+  episode,
+  actionErrorMessage,
+}: HostRefusalSheetProps) {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const hosts = useHosts();
@@ -233,9 +250,11 @@ function HostRefusalSheet({ serverId, rejection, episode }: HostRefusalSheetProp
       const result = await submitHostPassword(serverId, password);
       if (result.status === "online") {
         clearManualHostRefusalOpen(serverId);
+        clearHostRefusalFailed(serverId);
         return;
       }
       if (result.status === "rejected") {
+        clearHostRefusalFailed(serverId);
         if (useHostRefusalSheetStore.getState().manualOpen?.serverId === serverId) {
           openHostRefusalSheet(serverId);
         }
@@ -248,7 +267,9 @@ function HostRefusalSheet({ serverId, rejection, episode }: HostRefusalSheetProp
         setErrorMessage(null);
         return;
       }
-      setErrorMessage(result.message || t("pairing.direct.errors.unableToConnect"));
+      const message = result.message || t("pairing.direct.errors.unableToConnect");
+      setHostRefusalFailed(serverId, message);
+      setErrorMessage(message);
     } finally {
       setHostRefusalSubmitting(null);
       setIsSubmitting(false);
@@ -267,6 +288,16 @@ function HostRefusalSheet({ serverId, rejection, episode }: HostRefusalSheetProp
         setHostRefusalSubmitting(serverId);
         try {
           await getHostRuntimeStore().runProbeCycleNow(serverId, { clearRefusals: true });
+          const next = getHostRuntimeStore().getSnapshot(serverId);
+          if (next?.connectionStatus === "online") {
+            clearManualHostRefusalOpen(serverId);
+            clearHostRefusalFailed(serverId);
+          } else if (next?.helloRejection) {
+            clearHostRefusalFailed(serverId);
+          } else {
+            const message = next?.lastError?.trim() || t("pairing.direct.errors.unableToConnect");
+            setHostRefusalFailed(serverId, message);
+          }
         } finally {
           setHostRefusalSubmitting(null);
           setIsSubmitting(false);
@@ -276,7 +307,7 @@ function HostRefusalSheet({ serverId, rejection, episode }: HostRefusalSheetProp
       dismissHostRefusalSheet(serverId, episode);
       runRefusalAction(action);
     },
-    [episode, isSubmitting, runRefusalAction, serverId],
+    [episode, isSubmitting, runRefusalAction, serverId, t],
   );
 
   const handlePrimaryPress = useCallback(() => {
@@ -372,12 +403,21 @@ function HostRefusalSheet({ serverId, rejection, episode }: HostRefusalSheetProp
             serverId={serverId}
             controlSize={controlSize}
             resetCount={resetCount}
-            errorMessage={errorMessage}
+            errorMessage={errorMessage ?? actionErrorMessage}
             isPasswordVisible={isPasswordVisible}
             isSubmitting={isSubmitting}
             onChangeText={handlePasswordChange}
             onToggleVisibility={handleToggleVisibility}
             onSubmit={handleSubmitPress}
+          />
+        ) : null}
+
+        {!showPasswordForm && actionErrorMessage ? (
+          <InlineAlert
+            size="sm"
+            variant="error"
+            title={actionErrorMessage}
+            testID="host-refusal-sheet-error"
           />
         ) : null}
 

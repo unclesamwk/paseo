@@ -13,15 +13,22 @@ export interface ManualRefusalSheetOpen {
   episode: number;
 }
 
+export interface FailedRefusalSheetAction {
+  serverId: string;
+  message: string;
+}
+
 export interface HostRefusalSnapshotSummary {
   rejection: DaemonHelloRejection | null;
   episode: number;
+  isOnline?: boolean;
 }
 
 export interface HostRefusalSheetState {
   activeScopes: ActiveRefusalHostScope[];
   manualOpen: ManualRefusalSheetOpen | null;
   submittingServerId: string | null;
+  failedAction: FailedRefusalSheetAction | null;
   dismissedEpisodes: Record<string, number>;
 }
 
@@ -32,6 +39,8 @@ export interface ResolveHostRefusalSheetTargetInput {
   manualSnapshot: HostRefusalSnapshotSummary;
   submittingServerId: string | null;
   submittingSnapshot: HostRefusalSnapshotSummary;
+  failedAction: FailedRefusalSheetAction | null;
+  failedSnapshot: HostRefusalSnapshotSummary;
   dismissedEpisodes: Readonly<Record<string, number>>;
   hasPendingConfirmation: boolean;
 }
@@ -41,6 +50,7 @@ export interface HostRefusalSheetTarget {
   rejection: DaemonHelloRejection | null;
   episode: number;
   isManual: boolean;
+  actionErrorMessage: string | null;
 }
 
 let nextScopeId = 1;
@@ -50,6 +60,7 @@ function createInitialState(): HostRefusalSheetState {
     activeScopes: [],
     manualOpen: null,
     submittingServerId: null,
+    failedAction: null,
     dismissedEpisodes: {},
   };
 }
@@ -73,6 +84,17 @@ export function resolveHostRefusalSheetTarget(
       rejection: input.submittingSnapshot.rejection,
       episode: input.submittingSnapshot.episode,
       isManual: input.manualOpen?.serverId === input.submittingServerId,
+      actionErrorMessage: null,
+    };
+  }
+
+  if (input.failedAction && !input.failedSnapshot.isOnline) {
+    return {
+      serverId: input.failedAction.serverId,
+      rejection: input.failedSnapshot.rejection,
+      episode: input.failedSnapshot.episode,
+      isManual: true,
+      actionErrorMessage: input.failedAction.message,
     };
   }
 
@@ -86,6 +108,7 @@ export function resolveHostRefusalSheetTarget(
       rejection: input.manualSnapshot.rejection,
       episode: input.manualSnapshot.episode,
       isManual: true,
+      actionErrorMessage: null,
     };
   }
 
@@ -99,6 +122,7 @@ export function resolveHostRefusalSheetTarget(
       rejection: input.activeSnapshot.rejection,
       episode: input.activeSnapshot.episode,
       isManual: false,
+      actionErrorMessage: null,
     };
   }
 
@@ -137,6 +161,7 @@ export function openHostRefusalSheet(serverId: string, episode?: number): void {
     delete nextDismissed[normalized];
     return {
       manualOpen: { serverId: normalized, episode: resolvedEpisode },
+      failedAction: state.failedAction?.serverId === normalized ? null : state.failedAction,
       dismissedEpisodes: nextDismissed,
     };
   });
@@ -148,6 +173,7 @@ export function dismissHostRefusalSheet(serverId: string, episode: number): void
   useHostRefusalSheetStore.setState((state) => ({
     manualOpen: state.manualOpen?.serverId === normalized ? null : state.manualOpen,
     submittingServerId: state.submittingServerId === normalized ? null : state.submittingServerId,
+    failedAction: state.failedAction?.serverId === normalized ? null : state.failedAction,
     dismissedEpisodes: {
       ...state.dismissedEpisodes,
       [normalized]: episode,
@@ -156,7 +182,25 @@ export function dismissHostRefusalSheet(serverId: string, episode: number): void
 }
 
 export function setHostRefusalSubmitting(serverId: string | null): void {
-  useHostRefusalSheetStore.setState({ submittingServerId: serverId });
+  useHostRefusalSheetStore.setState((state) => ({
+    submittingServerId: serverId,
+    failedAction:
+      serverId !== null && state.failedAction?.serverId === serverId ? null : state.failedAction,
+  }));
+}
+
+export function setHostRefusalFailed(serverId: string, message: string): void {
+  const normalized = serverId.trim();
+  if (!normalized) return;
+  useHostRefusalSheetStore.setState({
+    failedAction: { serverId: normalized, message },
+  });
+}
+
+export function clearHostRefusalFailed(serverId: string): void {
+  useHostRefusalSheetStore.setState((state) =>
+    state.failedAction?.serverId === serverId ? { failedAction: null } : state,
+  );
 }
 
 export function clearManualHostRefusalOpen(serverId: string): void {

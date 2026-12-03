@@ -472,6 +472,8 @@ function helloRejectionFromLegacyClose(event: unknown): DaemonHelloRejection | n
   if (reason === "Incorrect password") {
     return normalizeHelloRejection({ reason: "incorrect_password", accepts: ["password"] });
   }
+  // COMPAT(evolvableHelloRejection): added in v0.20.0, remove after 2027-06-03.
+  // Daemons older than evolvable_hello_rejection close with 4003 without a hello.rejected frame.
   if (
     reason === "Incompatible protocol version" ||
     (code === 4003 && reason.toLowerCase().includes("incompatible protocol"))

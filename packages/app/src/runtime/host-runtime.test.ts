@@ -5959,6 +5959,38 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     store.syncHosts([]);
   });
 
+  it("submitHostPassword bounds the wait and returns failed if the host hangs unreachable", async () => {
+    const initialClient = makeConnectedProbeClient(5);
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage(),
+      deps: {
+        createClient: () => {
+          const client = new FakeDaemonClient();
+          client.connect = () => new Promise<void>(() => {});
+          return client as unknown as DaemonClient;
+        },
+        connectToDaemon: async ({ host: currentHost }) => ({
+          client: initialClient as unknown as DaemonClient,
+          serverId: currentHost.serverId,
+          hostname: currentHost.label,
+        }),
+        getClientId: async () => "cid_pw_timeout",
+      },
+    });
+    await store.upsertDirectConnection({
+      serverId: "srv_pw_timeout",
+      endpoint: "pw-timeout:6767",
+      password: "old-password",
+    });
+    await waitForHostOnline(store, "srv_pw_timeout");
+
+    const timedOut = await store.submitHostPassword("srv_pw_timeout", "new-password", {
+      timeoutMs: 25,
+    });
+    expect(timedOut.status).toBe("failed");
+    store.syncHosts([]);
+  });
+
   it("importConnectionLink prompts for password only when refusal accepts password", async () => {
     let nextError: Error = new DaemonHelloRejectedError({
       reason: "pairing_required",

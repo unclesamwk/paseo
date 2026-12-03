@@ -7,6 +7,7 @@ import {
   registerActiveRefusalHost,
   resetHostRefusalSheetState,
   resolveHostRefusalSheetTarget,
+  setHostRefusalFailed,
   setHostRefusalSubmitting,
   useHostRefusalSheetStore,
   type HostRefusalSnapshotSummary,
@@ -20,6 +21,7 @@ const PASSWORD_REJECTION: DaemonHelloRejection = {
 const EMPTY_SNAPSHOT: HostRefusalSnapshotSummary = {
   rejection: null,
   episode: 0,
+  isOnline: false,
 };
 
 describe("host-refusal-sheet-state", () => {
@@ -36,6 +38,8 @@ describe("host-refusal-sheet-state", () => {
         manualSnapshot: EMPTY_SNAPSHOT,
         submittingServerId: null,
         submittingSnapshot: EMPTY_SNAPSHOT,
+        failedAction: null,
+        failedSnapshot: EMPTY_SNAPSHOT,
         dismissedEpisodes: {},
         hasPendingConfirmation: false,
       }),
@@ -49,6 +53,8 @@ describe("host-refusal-sheet-state", () => {
         manualSnapshot: EMPTY_SNAPSHOT,
         submittingServerId: null,
         submittingSnapshot: EMPTY_SNAPSHOT,
+        failedAction: null,
+        failedSnapshot: EMPTY_SNAPSHOT,
         dismissedEpisodes: {},
         hasPendingConfirmation: false,
       }),
@@ -57,6 +63,7 @@ describe("host-refusal-sheet-state", () => {
       rejection: PASSWORD_REJECTION,
       episode: 1,
       isManual: false,
+      actionErrorMessage: null,
     });
   });
 
@@ -72,6 +79,8 @@ describe("host-refusal-sheet-state", () => {
         manualSnapshot: EMPTY_SNAPSHOT,
         submittingServerId: null,
         submittingSnapshot: EMPTY_SNAPSHOT,
+        failedAction: null,
+        failedSnapshot: EMPTY_SNAPSHOT,
         dismissedEpisodes,
         hasPendingConfirmation: false,
       }),
@@ -85,6 +94,8 @@ describe("host-refusal-sheet-state", () => {
         manualSnapshot: EMPTY_SNAPSHOT,
         submittingServerId: null,
         submittingSnapshot: EMPTY_SNAPSHOT,
+        failedAction: null,
+        failedSnapshot: EMPTY_SNAPSHOT,
         dismissedEpisodes,
         hasPendingConfirmation: false,
       }),
@@ -93,6 +104,7 @@ describe("host-refusal-sheet-state", () => {
       rejection: PASSWORD_REJECTION,
       episode: 2,
       isManual: false,
+      actionErrorMessage: null,
     });
   });
 
@@ -100,7 +112,6 @@ describe("host-refusal-sheet-state", () => {
     openHostRefusalSheet("srv_staging", 1);
     const state = useHostRefusalSheetStore.getState();
 
-    // User switched to srv_local (online), and srv_staging later refused on episode 3 in background.
     expect(
       resolveHostRefusalSheetTarget({
         activeServerId: "srv_local",
@@ -109,6 +120,8 @@ describe("host-refusal-sheet-state", () => {
         manualSnapshot: { rejection: PASSWORD_REJECTION, episode: 3 },
         submittingServerId: null,
         submittingSnapshot: EMPTY_SNAPSHOT,
+        failedAction: null,
+        failedSnapshot: EMPTY_SNAPSHOT,
         dismissedEpisodes: state.dismissedEpisodes,
         hasPendingConfirmation: false,
       }),
@@ -128,6 +141,8 @@ describe("host-refusal-sheet-state", () => {
         manualSnapshot: { rejection: PASSWORD_REJECTION, episode: 1 },
         submittingServerId: null,
         submittingSnapshot: EMPTY_SNAPSHOT,
+        failedAction: null,
+        failedSnapshot: EMPTY_SNAPSHOT,
         dismissedEpisodes: state.dismissedEpisodes,
         hasPendingConfirmation: false,
       }),
@@ -136,6 +151,7 @@ describe("host-refusal-sheet-state", () => {
       rejection: PASSWORD_REJECTION,
       episode: 1,
       isManual: true,
+      actionErrorMessage: null,
     });
 
     setHostRefusalSubmitting("srv_active");
@@ -147,6 +163,8 @@ describe("host-refusal-sheet-state", () => {
         manualSnapshot: EMPTY_SNAPSHOT,
         submittingServerId: "srv_active",
         submittingSnapshot: { rejection: null, episode: 1 },
+        failedAction: null,
+        failedSnapshot: EMPTY_SNAPSHOT,
         dismissedEpisodes: state.dismissedEpisodes,
         hasPendingConfirmation: false,
       }),
@@ -155,7 +173,54 @@ describe("host-refusal-sheet-state", () => {
       rejection: null,
       episode: 1,
       isManual: false,
+      actionErrorMessage: null,
     });
+  });
+
+  it("keeps the sheet open with an actionable error after a failed retry or submit and closes when online or dismissed", () => {
+    setHostRefusalFailed("srv_active", "Unable to connect to host");
+    const { failedAction } = useHostRefusalSheetStore.getState();
+
+    expect(
+      resolveHostRefusalSheetTarget({
+        activeServerId: "srv_active",
+        activeSnapshot: EMPTY_SNAPSHOT,
+        manualOpen: null,
+        manualSnapshot: EMPTY_SNAPSHOT,
+        submittingServerId: null,
+        submittingSnapshot: EMPTY_SNAPSHOT,
+        failedAction,
+        failedSnapshot: { rejection: null, episode: 1, isOnline: false },
+        dismissedEpisodes: {},
+        hasPendingConfirmation: false,
+      }),
+    ).toEqual({
+      serverId: "srv_active",
+      rejection: null,
+      episode: 1,
+      isManual: true,
+      actionErrorMessage: "Unable to connect to host",
+    });
+
+    // Auto-closes if the host comes back online on its own.
+    expect(
+      resolveHostRefusalSheetTarget({
+        activeServerId: "srv_active",
+        activeSnapshot: { rejection: null, episode: 1, isOnline: true },
+        manualOpen: null,
+        manualSnapshot: EMPTY_SNAPSHOT,
+        submittingServerId: null,
+        submittingSnapshot: EMPTY_SNAPSHOT,
+        failedAction,
+        failedSnapshot: { rejection: null, episode: 1, isOnline: true },
+        dismissedEpisodes: {},
+        hasPendingConfirmation: false,
+      }),
+    ).toBeNull();
+
+    // Dismissing clears the failed action state.
+    dismissHostRefusalSheet("srv_active", 1);
+    expect(useHostRefusalSheetStore.getState().failedAction).toBeNull();
   });
 
   it("defers when a HostConfirmationSheet is active and stacks active scopes cleanly", () => {
@@ -174,6 +239,8 @@ describe("host-refusal-sheet-state", () => {
         manualSnapshot: EMPTY_SNAPSHOT,
         submittingServerId: null,
         submittingSnapshot: EMPTY_SNAPSHOT,
+        failedAction: null,
+        failedSnapshot: EMPTY_SNAPSHOT,
         dismissedEpisodes: {},
         hasPendingConfirmation: true,
       }),
