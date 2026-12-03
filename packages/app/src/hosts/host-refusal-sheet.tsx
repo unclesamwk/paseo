@@ -67,11 +67,13 @@ const ThemedAlertTriangle = withUnistyles(AlertTriangle, (theme) => ({
 function toRefusalSnapshotSummary(snapshot: ReturnType<typeof useHostRuntimeSnapshot>): {
   rejection: DaemonHelloRejection | null;
   episode: number;
+  connectionEpoch: number;
   isOnline: boolean;
 } {
   return {
     rejection: snapshot?.helloRejection ?? null,
     episode: snapshot?.helloRejectionEpisode ?? 0,
+    connectionEpoch: snapshot?.connectionEpoch ?? 0,
     isOnline: snapshot?.connectionStatus === "online",
   };
 }
@@ -268,13 +270,15 @@ function HostRefusalSheet({
         return;
       }
       const message = result.message || t("pairing.direct.errors.unableToConnect");
-      setHostRefusalFailed(serverId, message);
+      if (effectiveRejection) {
+        setHostRefusalFailed({ serverId, message, rejection: effectiveRejection });
+      }
       setErrorMessage(message);
     } finally {
       setHostRefusalSubmitting(null);
       setIsSubmitting(false);
     }
-  }, [isSubmitting, password, serverId, submitHostPassword, t]);
+  }, [effectiveRejection, isSubmitting, password, serverId, submitHostPassword, t]);
 
   const handleSubmitPress = useCallback(() => {
     void handlePasswordSubmit();
@@ -296,7 +300,14 @@ function HostRefusalSheet({
             clearHostRefusalFailed(serverId);
           } else {
             const message = next?.lastError?.trim() || t("pairing.direct.errors.unableToConnect");
-            setHostRefusalFailed(serverId, message);
+            if (effectiveRejection) {
+              setHostRefusalFailed({
+                serverId,
+                message,
+                rejection: effectiveRejection,
+                connectionEpoch: next?.connectionEpoch,
+              });
+            }
           }
         } finally {
           setHostRefusalSubmitting(null);
@@ -307,7 +318,7 @@ function HostRefusalSheet({
       dismissHostRefusalSheet(serverId, episode);
       runRefusalAction(action);
     },
-    [episode, isSubmitting, runRefusalAction, serverId, t],
+    [effectiveRejection, episode, isSubmitting, runRefusalAction, serverId, t],
   );
 
   const handlePrimaryPress = useCallback(() => {

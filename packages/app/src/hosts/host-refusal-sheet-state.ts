@@ -16,11 +16,14 @@ export interface ManualRefusalSheetOpen {
 export interface FailedRefusalSheetAction {
   serverId: string;
   message: string;
+  rejection: DaemonHelloRejection;
+  connectionEpoch: number;
 }
 
 export interface HostRefusalSnapshotSummary {
   rejection: DaemonHelloRejection | null;
   episode: number;
+  connectionEpoch?: number;
   isOnline?: boolean;
 }
 
@@ -88,10 +91,14 @@ export function resolveHostRefusalSheetTarget(
     };
   }
 
-  if (input.failedAction && !input.failedSnapshot.isOnline) {
+  if (
+    input.failedAction &&
+    !input.failedSnapshot.isOnline &&
+    (input.failedSnapshot.connectionEpoch ?? 0) === input.failedAction.connectionEpoch
+  ) {
     return {
       serverId: input.failedAction.serverId,
-      rejection: input.failedSnapshot.rejection,
+      rejection: input.failedSnapshot.rejection ?? input.failedAction.rejection,
       episode: input.failedSnapshot.episode,
       isManual: true,
       actionErrorMessage: input.failedAction.message,
@@ -161,7 +168,7 @@ export function openHostRefusalSheet(serverId: string, episode?: number): void {
     delete nextDismissed[normalized];
     return {
       manualOpen: { serverId: normalized, episode: resolvedEpisode },
-      failedAction: state.failedAction?.serverId === normalized ? null : state.failedAction,
+      failedAction: null,
       dismissedEpisodes: nextDismissed,
     };
   });
@@ -189,11 +196,23 @@ export function setHostRefusalSubmitting(serverId: string | null): void {
   }));
 }
 
-export function setHostRefusalFailed(serverId: string, message: string): void {
-  const normalized = serverId.trim();
+export function setHostRefusalFailed(input: {
+  serverId: string;
+  message: string;
+  rejection: DaemonHelloRejection;
+  connectionEpoch?: number;
+}): void {
+  const normalized = input.serverId.trim();
   if (!normalized) return;
+  const connectionEpoch =
+    input.connectionEpoch ?? getHostRuntimeStore().getSnapshot(normalized)?.connectionEpoch ?? 0;
   useHostRefusalSheetStore.setState({
-    failedAction: { serverId: normalized, message },
+    failedAction: {
+      serverId: normalized,
+      message: input.message,
+      rejection: input.rejection,
+      connectionEpoch,
+    },
   });
 }
 
