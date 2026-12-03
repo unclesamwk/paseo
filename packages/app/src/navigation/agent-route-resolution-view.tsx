@@ -1,9 +1,18 @@
+import type { DaemonHelloRejection } from "@getpaseo/client/internal/daemon-client";
+import { useCallback } from "react";
 import { Text, View } from "react-native";
 import { ArrowLeftToLine, RotateCw, Settings } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { getIsElectron, isWeb } from "@/constants/platform";
+import {
+  getHostRefusalActionLabel,
+  resolveHostRefusal,
+  type HostRefusalAction,
+} from "@/hosts/host-refusal";
+import { HostRefusalBody } from "@/hosts/host-refusal-alert";
 import type { AgentRouteResolution } from "@/navigation/agent-route-resolution";
 import { formatConnectionStatus } from "@/utils/daemons";
 import type { Theme } from "@/styles/theme";
@@ -22,14 +31,18 @@ export function AgentRouteResolutionView({
   resolution,
   hostName,
   lastHostError,
+  helloRejection,
   onRetry,
+  onRefusalAction,
   onManageHost,
   onBack,
 }: {
   resolution: VisibleAgentRouteResolution;
   hostName: string;
   lastHostError: string | null;
+  helloRejection?: DaemonHelloRejection | null;
   onRetry: () => void;
+  onRefusalAction?: (action: HostRefusalAction) => void;
   onManageHost: () => void;
   onBack: () => void;
 }) {
@@ -70,6 +83,19 @@ export function AgentRouteResolutionView({
 
   const isConnecting =
     resolution.connectionStatus === "connecting" || resolution.connectionStatus === "idle";
+
+  if (!isConnecting && helloRejection) {
+    return (
+      <AgentRouteRefusalState
+        hostName={hostName}
+        rejection={helloRejection}
+        onRetry={onRetry}
+        onRefusalAction={onRefusalAction}
+        onManageHost={onManageHost}
+      />
+    );
+  }
+
   let title = t("workspace.route.cannotReachHost", { hostName });
   if (isConnecting) {
     title = t("agentPanel.unavailable.connecting", { serverLabel: hostName });
@@ -103,6 +129,77 @@ export function AgentRouteResolutionView({
           </Button>
         </View>
       ) : null}
+    </View>
+  );
+}
+
+function AgentRouteRefusalState({
+  hostName,
+  rejection,
+  onRetry,
+  onRefusalAction,
+  onManageHost,
+}: {
+  hostName: string;
+  rejection: DaemonHelloRejection;
+  onRetry: () => void;
+  onRefusalAction?: (action: HostRefusalAction) => void;
+  onManageHost: () => void;
+}) {
+  const { t } = useTranslation();
+  const presentation = resolveHostRefusal({
+    rejection,
+    hostName,
+    t,
+    canUpdateApp: getIsElectron(),
+    canScanQr: !isWeb,
+  });
+
+  const handlePrimary = useCallback(() => {
+    if (onRefusalAction) {
+      onRefusalAction(presentation.primaryAction);
+    } else if (presentation.primaryAction.kind === "retry") {
+      onRetry();
+    }
+  }, [onRefusalAction, onRetry, presentation.primaryAction]);
+
+  const handleSecondary = useCallback(() => {
+    const secondary = presentation.secondaryAction;
+    if (!secondary) return;
+    if (onRefusalAction) {
+      onRefusalAction(secondary);
+    } else if (secondary.kind === "retry") {
+      onRetry();
+    }
+  }, [onRefusalAction, onRetry, presentation.secondaryAction]);
+
+  return (
+    <View style={styles.emptyState} testID="agent-route-waiting-for-host">
+      <View style={styles.textStack}>
+        <Text style={styles.title}>{presentation.title}</Text>
+        <HostRefusalBody presentation={presentation} centered testIDPrefix="agent-route-refusal" />
+      </View>
+      <View style={styles.actions}>
+        <Button
+          variant="default"
+          onPress={handlePrimary}
+          testID="agent-route-refusal-primary-action"
+        >
+          {getHostRefusalActionLabel(presentation.primaryAction, t)}
+        </Button>
+        {presentation.secondaryAction ? (
+          <Button
+            variant="outline"
+            onPress={handleSecondary}
+            testID="agent-route-refusal-secondary-action"
+          >
+            {getHostRefusalActionLabel(presentation.secondaryAction, t)}
+          </Button>
+        ) : null}
+        <Button variant="outline" leftIcon={Settings} onPress={onManageHost}>
+          {t("workspace.route.manageHost")}
+        </Button>
+      </View>
     </View>
   );
 }
